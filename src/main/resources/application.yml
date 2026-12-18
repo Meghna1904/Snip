@@ -4,7 +4,7 @@ spring:
   
   # Database Configuration
   datasource:
-    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://${RENDER_DB_HOST:localhost}:${RENDER_DB_PORT:5432}/${RENDER_DB_NAME:shortener_db}}
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/shortener_db}
     username: ${SPRING_DATASOURCE_USERNAME:shortener}
     password: ${SPRING_DATASOURCE_PASSWORD:password}
     driver-class-name: org.postgresql.Driver
@@ -13,7 +13,8 @@ spring:
   jpa:
     hibernate:
       ddl-auto: update
-    show-sql: true
+    show-sql: false
+    open-in-view: false
     properties:
       hibernate:
         format_sql: true
@@ -22,13 +23,20 @@ spring:
   # Redis Configuration
   data:
     redis:
+      connect-timeout: 1s
+      timeout: 1s
       host: ${SPRING_DATA_REDIS_HOST:localhost}
       port: ${SPRING_DATA_REDIS_PORT:6379}
       password: ${SPRING_DATA_REDIS_PASSWORD:redis_password}
 
 server:
-  port: 8080
+  port: ${PORT:8080}
+  forward-headers-strategy: ${FORWARD_HEADERS_STRATEGY:none}
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
 
 app:
   shortener:
-    domain: http://localhost:8080/
+    domain: ${APP_SHORTENER_DOMAIN:${RENDER_EXTERNAL_URL:http://localhost:8080/}}

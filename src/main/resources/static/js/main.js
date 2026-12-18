@@ -67,9 +67,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 document.getElementById('expiry').value = '';
             } else {
                 let errorMsg = parsedData.message || 'Failed to shorten URL';
-                if (parsedData.originalUrl) {
-                    errorMsg = parsedData.originalUrl;
-                }
+                errorMsg = parsedData.originalUrl || parsedData.destinationValid || parsedData.customAlias || errorMsg;
                 showToast(errorMsg, 'error');
             }
         } catch (error) {

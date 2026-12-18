@@ -22,6 +22,14 @@ Create and analytics requests have separate per-IP token buckets. The defaults a
 
 GitHub Actions runs the tests and benchmark and saves the benchmark JSON as the `load-results` artifact. The workload measures redirects to one cached link on the runner, including contention on that link's PostgreSQL counter. Public network latency, mixed traffic, and multiple app replicas are outside this workload.
 
+### Measured local run
+
+On December 18, 2026, the benchmark ran against Java 17, PostgreSQL 15.20, and Redis 7.2.15 on Windows with a 12-thread Intel Core i5-13420H. The app and Node.js 24.18.0 client ran on the same machine over loopback. Redis held the cached destination.
+
+| Requests | Concurrency | Successful redirects | Clicks recorded | Redirects/sec | p50 | p95 | p99 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 20 | 1,000 | 1,000 | 171.43 | 100.52 ms | 219.86 ms | 266.73 ms |
+
 ## Deploy on Render
 
-Create a Render Blueprint from this repository using `render.yaml`. It defines the Docker web service, PostgreSQL, and a Redis-compatible Render Key Value instance. The app uses Render's assigned URL for generated links. Set `APP_SHORTENER_DOMAIN` if you use a custom domain. The Blueprint deploys `main` after CI checks pass. The bundled free PostgreSQL plan expires after 30 days. [Render free-tier limits](https://render.com/docs/free#free-postgres)
+Create a Render Blueprint from this repository using `render.yaml`. It defines the Docker web service, PostgreSQL, and a Redis-compatible Render Key Value instance. Select `main` for continuous deployment or the feature branch for a demo from the draft PR. Render watches the selected branch and deploys after CI checks pass. The app uses Render's assigned URL for generated links. Set `APP_SHORTENER_DOMAIN` if you use a custom domain. The bundled free PostgreSQL plan expires after 30 days. [Render free-tier limits](https://render.com/docs/free#free-postgres)

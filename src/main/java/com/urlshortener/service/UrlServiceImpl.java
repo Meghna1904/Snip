@@ -11,13 +11,15 @@ import com.urlshortener.util.Base62Encoder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.util.concurrent.TimeUnit;
 
 @Service
 @RequiredArgsConstructor
@@ -31,65 +33,60 @@ public class UrlServiceImpl implements UrlService {
     @Value("${app.shortener.domain}")
     private String domain;
 
-    private static final String CACHE_PREFIX = "url:";
+    // Older releases could cache uncommitted destinations. Ignore those keys.
+    private static final String CACHE_PREFIX = "url:v2:";
+    static final int CODE_ATTEMPTS = 5;
+    private static final long FIRST_EIGHT_CHARACTER_CODE = 3_521_614_606_208L; // 62^7
+    private static final long FIRST_NINE_CHARACTER_CODE = 218_340_105_584_896L; // 62^8
+    private final SecureRandom random = new SecureRandom();
 
     @Override
-    @Transactional
     public UrlShortenResponse shortenUrl(UrlShortenRequest request) {
-        if (request.getCustomAlias() != null && !request.getCustomAlias().isEmpty()) {
-            urlRepository.findByShortCode(request.getCustomAlias()).ifPresent(url -> {
-                throw new AliasAlreadyExistsException("Alias '" + request.getCustomAlias() + "' already exists");
-            });
+        LocalDateTime createdAt = LocalDateTime.now();
+        String alias = request.getCustomAlias();
+        boolean customAlias = alias != null && !alias.isEmpty();
+        for (int attempt = 0; attempt < CODE_ATTEMPTS; attempt++) {
+            String code = customAlias ? alias : base62Encoder.encode(
+                    random.nextLong(FIRST_EIGHT_CHARACTER_CODE, FIRST_NINE_CHARACTER_CODE));
+            if (urlRepository.insertIfAvailable(code, request.getOriginalUrl(), createdAt, request.getExpiry()) == 1) {
+                String baseUrl = domain.endsWith("/") ? domain : domain + "/";
+                return UrlShortenResponse.builder()
+                        .shortUrl(baseUrl + code)
+                        .createdAt(createdAt)
+                        .expiry(request.getExpiry())
+                        .build();
+            }
+            if (customAlias) {
+                throw new AliasAlreadyExistsException("Alias '" + alias + "' already exists");
+            }
         }
-
-        Url url = Url.builder()
-                .originalUrl(request.getOriginalUrl())
-                .shortCode("PENDING") // Placeholder, replaced below
-                .createdAt(LocalDateTime.now())
-                .expiresAt(request.getExpiry())
-                .clickCount(0)
-                .build();
-
-        // First save to generate the ID
-        url = urlRepository.save(url);
-
-        if (request.getCustomAlias() != null && !request.getCustomAlias().isEmpty()) {
-            url.setShortCode(request.getCustomAlias());
-        } else {
-            url.setShortCode(base62Encoder.encode(url.getId()));
-        }
-
-        // Save again with the shortCode
-        urlRepository.save(url);
-        cacheUrl(url);
-
-        return UrlShortenResponse.builder()
-                .shortUrl(domain + url.getShortCode())
-                .createdAt(url.getCreatedAt())
-                .expiry(url.getExpiresAt())
-                .build();
+        throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Could not allocate a short code. Try again.");
     }
 
     @Override
-    @Transactional
     public String getOriginalUrl(String shortCode) {
-        String cachedUrl = redisTemplate.opsForValue().get(CACHE_PREFIX + shortCode);
-        if (cachedUrl != null && !cachedUrl.isEmpty()) {
-            incrementClick(shortCode);
-            return cachedUrl;
+        String key = CACHE_PREFIX + shortCode;
+        String destination = null;
+        boolean cacheAvailable = true;
+        try {
+            destination = redisTemplate.opsForValue().get(key);
+        } catch (DataAccessException ex) {
+            cacheAvailable = false;
+            log.debug("Redis read failed during redirect", ex);
         }
-
-        Url url = urlRepository.findByShortCode(shortCode)
-                .orElseThrow(() -> new UrlNotFoundException("Short URL not found"));
-
-        if (url.getExpiresAt() != null && url.getExpiresAt().isBefore(LocalDateTime.now())) {
-            throw new UrlNotFoundException("Short URL has expired");
+        Url url = null;
+        if (destination == null) {
+            url = urlRepository.findByShortCode(shortCode)
+                    .orElseThrow(() -> new UrlNotFoundException("Short URL not found"));
+            destination = url.getOriginalUrl();
         }
-
-        cacheUrl(url);
-        incrementClick(shortCode);
-
-        return url.getOriginalUrl();
+        if (urlRepository.incrementClick(shortCode, LocalDateTime.now()) == 0) {
+            throw new UrlNotFoundException("Short URL not found or expired");
+        }
+        if (cacheAvailable && url != null) {
+            cacheUrl(key, url);
+        }
+        return destination;
     }
 
     @Override
@@ -105,22 +102,15 @@ public class UrlServiceImpl implements UrlService {
                 .build();
     }
 
-    private void incrementClick(String shortCode) {
-        urlRepository.findByShortCode(shortCode).ifPresent(url -> {
-            url.setClickCount(url.getClickCount() + 1);
-            urlRepository.save(url);
-        });
-    }
-
-    private void cacheUrl(Url url) {
-        if (url.getExpiresAt() != null) {
-            long seconds = Duration.between(LocalDateTime.now(), url.getExpiresAt()).getSeconds();
-            if (seconds > 0) {
-                redisTemplate.opsForValue().set(CACHE_PREFIX + url.getShortCode(), url.getOriginalUrl(), seconds, TimeUnit.SECONDS);
+    private void cacheUrl(String key, Url url) {
+        Duration maxTtl = Duration.ofDays(7);
+        Duration ttl = url.getExpiresAt() == null ? maxTtl : Duration.between(LocalDateTime.now(), url.getExpiresAt());
+        if (ttl.toMillis() > 0) {
+            try {
+                redisTemplate.opsForValue().set(key, url.getOriginalUrl(), ttl.compareTo(maxTtl) > 0 ? maxTtl : ttl);
+            } catch (DataAccessException ex) {
+                log.debug("Redis write failed during redirect", ex);
             }
-        } else {
-            // Keep in cache for 7 days
-            redisTemplate.opsForValue().set(CACHE_PREFIX + url.getShortCode(), url.getOriginalUrl(), 7, TimeUnit.DAYS);
         }
     }
 }

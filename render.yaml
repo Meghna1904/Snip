@@ -1,24 +1,17 @@
 services:
   - type: web
     name: url-shortener
-    env: docker
+    runtime: docker
     region: oregon
     plan: free
+    branch: main
+    autoDeployTrigger: checksPass
+    healthCheckPath: /
     envVars:
-      - key: PORT
-        value: 8080
-      - key: RENDER_DB_HOST
+      - key: RENDER_DATABASE_URL
         fromDatabase:
           name: shortener-db
-          property: host
-      - key: RENDER_DB_PORT
-        fromDatabase:
-          name: shortener-db
-          property: port
-      - key: RENDER_DB_NAME
-        fromDatabase:
-          name: shortener-db
-          property: database
+          property: connectionString
       - key: SPRING_DATASOURCE_USERNAME
         fromDatabase:
           name: shortener-db
@@ -27,19 +20,19 @@ services:
         fromDatabase:
           name: shortener-db
           property: password
-      - key: SPRING_DATA_REDIS_HOST
+      - key: SPRING_DATA_REDIS_URL
         fromService:
-          type: redis
+          type: keyvalue
           name: shortener-redis
-          property: host
-      - key: SPRING_DATA_REDIS_PORT
-        fromService:
-          type: redis
-          name: shortener-redis
-          property: port
-      - key: APP_SHORTENER_DOMAIN
-        # Default placeholder, Render automatically assigns a random prefix, the user can change it later.
-        value: "https://url-shortener.onrender.com/"
+          property: connectionString
+      - key: FORWARD_HEADERS_STRATEGY
+        value: native
+
+  - type: keyvalue
+    name: shortener-redis
+    ipAllowList: []
+    plan: free
+    region: oregon
 
 databases:
   - name: shortener-db
@@ -47,9 +40,4 @@ databases:
     user: shortener
     plan: free
     region: oregon
-
-redis:
-  - name: shortener-redis
-    ipAllowList: [] # blank allows all internal connections, blocks external
-    plan: free
-    region: oregon
+    ipAllowList: []

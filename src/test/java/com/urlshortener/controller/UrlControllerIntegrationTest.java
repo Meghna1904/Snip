@@ -6,28 +6,25 @@ import com.urlshortener.dto.UrlShortenRequest;
 import com.urlshortener.dto.UrlShortenResponse;
 import com.urlshortener.service.RateLimiterService;
 import com.urlshortener.service.UrlService;
-import io.github.bucket4j.Bandwidth;
-import io.github.bucket4j.Bucket;
-import io.github.bucket4j.Refill;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.LocalDateTime;
-import java.time.Duration;
 
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@WebMvcTest({UrlController.class, RedirectController.class})
+@WebMvcTest(controllers = {UrlController.class, RedirectController.class}, properties = {
+        "app.rate-limit.shorten-per-minute=2", "app.rate-limit.analytics-per-minute=2"})
+@Import({ApiRateLimitConfiguration.class, RateLimiterService.class})
 class UrlControllerIntegrationTest {
 
     @Autowired
@@ -38,19 +35,6 @@ class UrlControllerIntegrationTest {
 
     @MockBean
     private UrlService urlService;
-
-    @MockBean
-    private RateLimiterService rateLimiterService;
-
-    private Bucket unlimitedBucket;
-
-    @BeforeEach
-    void setUp() {
-        // Create an unlimited bucket for testing
-        Bandwidth limit = Bandwidth.builder().capacity(100).refillGreedy(100, Duration.ofMinutes(1)).build();
-        unlimitedBucket = Bucket.builder().addLimit(limit).build();
-        when(rateLimiterService.resolveBucket(anyString())).thenReturn(unlimitedBucket);
-    }
 
     @Test
     void testShortenUrl_Success() throws Exception {
@@ -116,5 +100,30 @@ class UrlControllerIntegrationTest {
         mockMvc.perform(get("/api/analytics/notfound")
                 .contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void limitsInvalidCreateRequestsBeforeValidationAndKeepsAnalyticsIndependent() throws Exception {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mockMvc.perform(post("/api/shorten")
+                            .with(request -> { request.setRemoteAddr("192.0.2.10"); return request; })
+                            .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isBadRequest());
+        }
+        mockMvc.perform(post("/api/shorten")
+                        .with(request -> { request.setRemoteAddr("192.0.2.10"); return request; })
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().exists("Retry-After"));
+
+        when(urlService.getAnalytics("code")).thenReturn(AnalyticsResponse.builder().clickCount(0).build());
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mockMvc.perform(get("/api/analytics/code")
+                            .with(request -> { request.setRemoteAddr("192.0.2.10"); return request; }))
+                    .andExpect(status().isOk());
+        }
+        mockMvc.perform(get("/api/analytics/code")
+                        .with(request -> { request.setRemoteAddr("192.0.2.10"); return request; }))
+                .andExpect(status().isTooManyRequests());
     }
 }

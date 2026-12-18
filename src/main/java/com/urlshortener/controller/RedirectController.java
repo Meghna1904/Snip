@@ -1,6 +1,10 @@
 package com.urlshortener.controller;
 
 import com.urlshortener.service.UrlService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.headers.Header;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -19,6 +23,10 @@ public class RedirectController {
 
     // The regex ensures it only matches alphanumeric codes, protecting static files like /index.html
     @GetMapping("/{shortCode:[a-zA-Z0-9]+}")
+    @Operation(summary = "Redirect to the original URL")
+    @ApiResponse(responseCode = "302", description = "Redirect", content = @Content,
+            headers = @Header(name = "Location", description = "Original URL"))
+    @ApiResponse(responseCode = "404", description = "Short code missing or expired", content = @Content)
     public ResponseEntity<Void> redirect(@PathVariable("shortCode") String shortCode) {
         String originalUrl = urlService.getOriginalUrl(shortCode);
         

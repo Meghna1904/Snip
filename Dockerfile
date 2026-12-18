@@ -12,6 +12,9 @@ WORKDIR /app
 
 # Copy the built jar from the builder stage
 COPY --from=builder /app/target/*.jar app.jar
+COPY docker-entrypoint.sh /app/docker-entrypoint.sh
+RUN addgroup -S snip && adduser -S -G snip snip
+USER snip
 
 # Run the application
-ENTRYPOINT ["java", "-jar", "app.jar"]
+ENTRYPOINT ["sh", "/app/docker-entrypoint.sh"]
